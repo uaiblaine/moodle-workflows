@@ -8,9 +8,10 @@
 # every job to a self-hosted runner label instead of ubuntu-24.04; a Jest step runs core's
 # Jest over the plugin's js/esm/tests; an ESM build check fails a committed js/esm that
 # core 5.3's `grunt esm` would not rebuild identically; the runtime jobs install ffprobe
-# (ffmpeg) when the runner lacks it; and every third-party reference outside GitHub's own
+# (ffmpeg) when the runner lacks it; every third-party reference outside GitHub's own
 # actions/* is pinned to a commit SHA, since the jobs carry PLUGIN_DEPENDENCIES_TOKEN and
-# the GENERIC_* secrets.
+# the GENERIC_* secrets; and an opt-in `validate-skip-table-prefix` input lets the
+# Validating step pass when the table prefix is the only requirement it reports missing.
 #
 # Everything else stays MAH's on purpose, so `mdl ci <repo> --matrix` keeps deriving the
 # same legs and gates from a caller's ci.yml: the file name (mdl-ci selects jobs whose
@@ -21,7 +22,8 @@
 # The delta is the `secrets:` entry below, the two "Add plugin dependencies" steps, the
 # Development Leftover Checker step, the Grunt, ESM build check, Jest and Install ffprobe
 # steps, the `runner` input with the four `runs-on` lines, the Selenium image default and
-# the setup-php inputs and the commit SHAs of the third-party references, kept as
+# the setup-php inputs, the commit SHAs of the third-party references and the
+# `validate-skip-table-prefix` input with the Validating step, kept as
 # uaiblaine/mah-delta.patch.
 # To follow MAH: fetch its file again, apply the patch, re-run actionlint, and update the
 # commit named above.
@@ -168,6 +170,11 @@ on:
         type: string
         required: false
         default: ''
+      validate-skip-table-prefix:
+        description: Let the Validating step pass when the only requirement moodle-plugin-ci validate reports missing is the table prefix (uaiblaine fork; for a plugin whose db/install.xml tables keep an upstream name that does not start with the component). Every other validate requirement still fails the step
+        type: boolean
+        required: false
+        default: false
     secrets:
       GENERIC_USERNAME_1:
         description: Generic secret to pass a username to the workflow, if needed
@@ -706,7 +713,41 @@ jobs:
 
       - name: Validating
         if: ${{ !cancelled() }}
-        run: moodle-plugin-ci validate
+        env:
+          SKIP_TABLE_PREFIX: ${{ inputs.validate-skip-table-prefix }}
+        run: |
+          if [ "$SKIP_TABLE_PREFIX" != "true" ]; then
+            moodle-plugin-ci validate
+            exit 0
+          fi
+          # uaiblaine fork, validate-skip-table-prefix (UAIBLAINE.md, change 9): validate runs in
+          # full, and a failure passes only when the table prefix is the one requirement it
+          # reports missing. The function is uaiblaine/moodle-dev's bin/lib/mah-parity.sh,
+          # copied verbatim; `mdl selfcheck mahparity` tests it there.
+          mah_validate_skip_table_prefix() {
+              local log="$1" esc errors other prefix
+              esc="$(printf '\033')"
+              prefix='^X In db/install\.xml, failed to find table prefixes '
+              errors="$(sed "s/${esc}\[[0-9;]*m//g" "$log" | grep '^X ' || true)"
+              other="$(printf '%s\n' "$errors" | grep -v "$prefix" | grep -v '^$' || true)"
+              if [[ -n "$other" ]]; then
+                  echo "validate-skip-table-prefix: validate failed on more than the table prefix:"
+                  printf '%s\n' "$other"
+                  return 1
+              fi
+              if [[ "$(printf '%s\n' "$errors" | grep -c "$prefix" || true)" == "0" ]]; then
+                  echo "validate-skip-table-prefix: validate failed without reporting a missing requirement"
+                  return 1
+              fi
+              echo "validate-skip-table-prefix: the table prefix is the only failure, ignored on purpose"
+          }
+          set -o pipefail
+          LOG="${{ runner.temp }}/validate-output.log"
+          rc=0
+          moodle-plugin-ci validate 2>&1 | tee "$LOG" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            mah_validate_skip_table_prefix "$LOG"
+          fi
 
       - name: Check upgrade savepoints
         if: ${{ !cancelled() }}
