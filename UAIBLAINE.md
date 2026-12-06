@@ -2,7 +2,7 @@
 
 This is a fork of [moodle-an-hochschulen/moodle-workflows](https://github.com/moodle-an-hochschulen/moodle-workflows).
 The workflows, their copyright and their documentation (README.md) are Moodle an Hochschulen e.V.'s;
-this fork carries seven changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
+this fork carries eight changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
 they can be re-applied on top of upstream.
 
 ## The changes
@@ -78,6 +78,20 @@ they can be re-applied on top of upstream.
    moodle-dev's `mdl ci` image already carry it, so the step only prints the version there; a
    GitHub-hosted runner pays the apt install.
 
+8. **Third-party references pinned to commits.** Every `uses:` outside GitHub's own `actions/*`
+   names a full commit SHA with the reference and date it was taken from
+   (`@<sha> # main 2026-11-14`): MAH's three composite actions, `shivammathur/setup-php`,
+   `JJ/github-pr-contains-action` and `adambirds/docker-compose-action`, and so does the
+   preflight's checkout of MAH's `matrix.json`. The callers pin this workflow by SHA, but a
+   branch or tag inside it would still let whoever can move that reference change what runs in
+   jobs that carry `PLUGIN_DEPENDENCIES_TOKEN` (the dependency steps) and the `GENERIC_*` secrets
+   (job `env` of the runtime and verify jobs, readable by every step there), on the self-hosted
+   runners. GitHub's `actions/checkout`, `actions/upload-artifact` stay on major tags. A sync with
+   upstream re-pins MAH's references to the merged upstream commit; the others move on purpose, after
+   reading the action at the new SHA (`uaiblaine/moodle-dev`'s `docs/github-actions-pinning.md`).
+   setup-php still downloads PHP builds and tools at run time from its own hosts; the pin fixes
+   its code, not those downloads.
+
 Upstream's inputs keep their names and defaults, job names and the file name are upstream's, so callers and tools that read callers
 (`uses: .../moodle-plugin-ci.yml`) work unchanged.
 
@@ -86,7 +100,7 @@ Upstream's inputs keep their names and defaults, job names and the file name are
 ```yaml
 jobs:
   ci-503:
-    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@main
+    uses: uaiblaine/moodle-workflows/.github/workflows/moodle-plugin-ci.yml@<sha> # main <date>
     with:
       moodle-core-branch: MOODLE_503_STABLE
       runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_RUNNER || '' }}
@@ -109,4 +123,6 @@ also require approval for every external contributor's workflow run.
 
 Merge upstream's `main` into this fork's `main`; on a conflict in `moodle-plugin-ci.yml`, take
 upstream's file and re-apply `uaiblaine/mah-delta.patch` (regenerate it afterwards with
-`git diff upstream/main -- .github/workflows/moodle-plugin-ci.yml`).
+`git diff upstream/main -- .github/workflows/moodle-plugin-ci.yml`). Then move the MAH pins
+(the three composite actions and the preflight's `matrix.json` checkout) to the upstream commit
+merged, and re-pin the plugins' callers to the fork's new head.
