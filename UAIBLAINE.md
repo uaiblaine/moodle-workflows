@@ -2,7 +2,7 @@
 
 This is a fork of [moodle-an-hochschulen/moodle-workflows](https://github.com/moodle-an-hochschulen/moodle-workflows).
 The workflows, their copyright and their documentation (README.md) are Moodle an Hochschulen e.V.'s;
-this fork carries eight changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
+this fork carries nine changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
 they can be re-applied on top of upstream.
 
 ## The changes
@@ -94,6 +94,21 @@ they can be re-applied on top of upstream.
    `.github/workflows/moodle-release.yml` (MAH's release wrapper, not used by the fleet's plugins,
    whose release workflow calls moodlehq directly) pins `moodlehq/moodle-plugin-release` the same
    way, since it hands that workflow `MOODLE_ORG_TOKEN`, and declares `permissions: contents: read`.
+
+9. **Opt-in skip of validate's table-prefix requirement.** A new optional boolean input,
+   `validate-skip-table-prefix` (default false, which leaves the Validating step upstream's
+   `moodle-plugin-ci validate`). moodle-plugin-ci has no switch for the check
+   (`GenericRequirements::getRequiredTablePrefix()` wants every table in `db/install.xml` to start
+   with the component), and a fork that keeps its upstream's table names cannot meet it without
+   renaming every reference: `local_notificationsagent`, whose tables are `notificationsagent_*`
+   (owner's decision, 2026-12-06). With the input true, validate still runs in full and its output
+   is printed; a failure passes only when the one requirement it reports missing is the
+   `X In db/install.xml, failed to find table prefixes ...` line, so a missing `pluginname` string,
+   file, capability or anything else still fails the step, and so does a failure that reports no
+   requirement at all. No repository variable stands in for the input. The shell function is
+   `bin/lib/mah-parity.sh`'s `mah_validate_skip_table_prefix` in `uaiblaine/moodle-dev`, copied
+   verbatim, where `mdl selfcheck mahparity` tests it; `mdl ci` reads the input from the leg's
+   `ci.yml` job and applies the same verdict.
 
 Upstream's inputs keep their names and defaults, job names and the file name are upstream's, so callers and tools that read callers
 (`uses: .../moodle-plugin-ci.yml`) work unchanged.
