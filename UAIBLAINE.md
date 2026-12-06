@@ -91,6 +91,9 @@ they can be re-applied on top of upstream.
    reading the action at the new SHA (`uaiblaine/moodle-dev`'s `docs/github-actions-pinning.md`).
    setup-php still downloads PHP builds and tools at run time from its own hosts; the pin fixes
    its code, not those downloads.
+   `.github/workflows/moodle-release.yml` (MAH's release wrapper, not used by the fleet's plugins,
+   whose release workflow calls moodlehq directly) pins `moodlehq/moodle-plugin-release` the same
+   way, since it hands that workflow `MOODLE_ORG_TOKEN`, and declares `permissions: contents: read`.
 
 Upstream's inputs keep their names and defaults, job names and the file name are upstream's, so callers and tools that read callers
 (`uses: .../moodle-plugin-ci.yml`) work unchanged.
