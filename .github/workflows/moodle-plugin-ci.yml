@@ -7,19 +7,22 @@
 # gherkinlint skips the features of the plugin dependencies; a `runner` input sends
 # every job to a self-hosted runner label instead of ubuntu-24.04; a Jest step runs core's
 # Jest over the plugin's js/esm/tests; an ESM build check fails a committed js/esm that
-# core 5.3's `grunt esm` would not rebuild identically; and the runtime jobs install ffprobe
-# (ffmpeg) when the runner lacks it.
+# core 5.3's `grunt esm` would not rebuild identically; the runtime jobs install ffprobe
+# (ffmpeg) when the runner lacks it; and every third-party reference outside GitHub's own
+# actions/* is pinned to a commit SHA, since the jobs carry PLUGIN_DEPENDENCIES_TOKEN and
+# the GENERIC_* secrets.
 #
 # Everything else stays MAH's on purpose, so `mdl ci <repo> --matrix` keeps deriving the
 # same legs and gates from a caller's ci.yml: the file name (mdl-ci selects jobs whose
 # `uses` matches moodle-plugin-ci.yml), every input name and default, the matrix (read
 # from MAH's matrix.json at run time, the same file `mdl ci --refresh-matrix` vendors)
-# and MAH's composite actions (still referenced from MAH).
+# and MAH's composite actions (still referenced from MAH, at the pinned commit).
 #
 # The delta is the `secrets:` entry below, the two "Add plugin dependencies" steps, the
 # Development Leftover Checker step, the Grunt, ESM build check, Jest and Install ffprobe
 # steps, the `runner` input with the four `runs-on` lines, the Selenium image default and
-# the setup-php inputs, kept as uaiblaine/mah-delta.patch.
+# the setup-php inputs and the commit SHAs of the third-party references, kept as
+# uaiblaine/mah-delta.patch.
 # To follow MAH: fetch its file again, apply the patch, re-run actionlint, and update the
 # commit named above.
 name: Moodle Plugin CI
@@ -382,7 +385,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: moodle-an-hochschulen/moodle-workflows
-          ref: main
+          ref: d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
           path: preflight
           persist-credentials: false
 
@@ -528,7 +531,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup PHP ${{ matrix.php }}
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 2026-10-08
         # On a self-hosted runner setup-php installs PHP from packages instead of GitHub's
         # prebuilt builds, which carry gd, intl, zip, sodium, exif and soap; core's composer
         # install needs gd at least (uaiblaine fork, see UAIBLAINE.md). opcache.enable_cli makes
@@ -613,7 +616,7 @@ jobs:
         run: moodle-plugin-ci phpcs --max-warnings ${{ inputs.phpcs-max-warnings }}
 
       - name: Pull request content checker
-        uses: JJ/github-pr-contains-action@releases/v14
+        uses: JJ/github-pr-contains-action@604f9d29050fb9dd55ba242a822f36f1639c4ef7 # releases/v14 2026-09-14
         if: ${{ !cancelled() && github.event_name == 'pull_request' && (inputs.pr-check-diff-contains != '' || inputs.pr-check-diff-does-not-contain != '' || inputs.pr-check-body-contains != '' || inputs.pr-check-body-does-not-contain != '' || inputs.pr-check-files-changed != '' || inputs.pr-check-lines-changed != '' || inputs.pr-check-waived-users != '') }}
         with:
           github-token: ${{ github.token }}
@@ -689,7 +692,7 @@ jobs:
 
       - name: Plugin Codebase Completeness Checker
         if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-completeness != 'off' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/codebase-check@main
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/codebase-check@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
         with:
           mode: ${{ needs.preflight.outputs.codebase-check-completeness }}
           plugin-dir: plugin
@@ -697,7 +700,7 @@ jobs:
 
       - name: Language Pack Checker
         if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-languagepacks == 'true' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/languagepack-check@main
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/languagepack-check@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
         with:
           plugin-dir: plugin
 
@@ -736,7 +739,7 @@ jobs:
       - name: Mustache Lint (with upstream templates and baseline file)
         if: ${{ !cancelled() && needs.preflight.outputs.mustache-lint-extended == 'true' }}
         continue-on-error: ${{ needs.preflight.outputs.mustache-continue-on-error == 'true' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/mustache-lint@main
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/mustache-lint@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
 
       # Cleanup for the intermediate fix for https://github.com/moodlehq/moodle-plugin-ci/issues/400 (see above).
       - name: Remove ESLint symlinks for Mustache Lint on Moodle 5.1+
@@ -1106,12 +1109,12 @@ jobs:
 
       - name: Start additional service from Docker Compose
         if: ${{ inputs.docker-compose-file != '' }}
-        uses: adambirds/docker-compose-action@v1.5.0
+        uses: adambirds/docker-compose-action@bb7d920fc625486a7be4ea860554b6da88fd75a3 # v1.5.0 2024-09-25
         with:
           compose-file: ${{ github.workspace }}/plugin/${{ inputs.docker-compose-file }}
 
       - name: Setup PHP ${{ matrix.php }}
-        uses: shivammathur/setup-php@v2
+        uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2 2026-10-08
         # On a self-hosted runner setup-php installs PHP from packages instead of GitHub's
         # prebuilt builds, which carry gd, intl, zip, sodium, exif and soap; core's composer
         # install needs gd at least (uaiblaine fork, see UAIBLAINE.md). opcache.enable_cli makes
