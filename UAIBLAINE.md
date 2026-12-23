@@ -41,12 +41,15 @@ they can be re-applied on top of upstream.
    `MOODLE_BEHAT_SELENIUM_IMAGE` still overrides it. On a self-hosted runner the two setup-php
    steps also get `runner: self-hosted` and the extensions GitHub's prebuilt PHP carries (gd,
    intl, zip, sodium, exif, soap): setup-php then installs PHP from packages, and core's
-   `composer install` refuses to run without gd. On an ARM64 runner they also add
-   `opcache.jit=disable` to `ini-values`: `opcache.enable_cli=1` makes setup-php turn the JIT on
+   `composer install` refuses to run without gd. They also add
+   `opcache.jit=disable` to `ini-values`, on every architecture since 2026-12-23: `opcache.enable_cli=1` makes setup-php turn the JIT on
    (`opcache.jit=1235`, 128M buffer on aarch64), and on aarch64 that JIT setting crashes PHP 8.4
    (SIGSEGV, SIGILL or a spin) in `admin_apply_default_settings()` once Boost Union's
    `settings.php` is in the tree, so a Boost Union child theme never gets past
    "Initialize test suite". opcache stays on; only the JIT goes.
+   The same setting breaks TCPDF's QR code encoder on PHP 8.4 (`qrcode.php`, "Trying to access array
+   offset on null"), so on an x86_64 runner no PDF with a QR code could be built: local_evidencehub's
+   dossier scenario passed on the ARM64 host and failed on the x86_64 one.
 
 5. **Jest step.** After Grunt, a `Jest` step runs core's own Jest over the installed plugin copy's
    `js/esm/tests`: Moodle 5.3+ ships `jest.config.js` at the root (testMatch
