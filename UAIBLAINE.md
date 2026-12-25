@@ -2,7 +2,7 @@
 
 This is a fork of [moodle-an-hochschulen/moodle-workflows](https://github.com/moodle-an-hochschulen/moodle-workflows).
 The workflows, their copyright and their documentation (README.md) are Moodle an Hochschulen e.V.'s;
-this fork carries nine changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
+this fork carries ten changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
 they can be re-applied on top of upstream.
 
 ## The changes
@@ -112,6 +112,19 @@ they can be re-applied on top of upstream.
    `bin/lib/mah-parity.sh`'s `mah_validate_skip_table_prefix` in `uaiblaine/moodle-dev`, copied
    verbatim, where `mdl selfcheck mahparity` tests it; `mdl ci` reads the input from the leg's
    `ci.yml` job and applies the same verdict.
+
+10. **The install does not download React again.** From Moodle 5.2 on, core's `package.json` has a
+   `postinstall`, `npm run update-packages`, that `npm install` runs last: it deletes the bundles core
+   tracks in git (`lib/js/bundles` on 5.2, `lib/bundles` on 5.3) and writes them again, React's from
+   `esm.sh` through Node's own `https.get`, with no retry. One connection that does not open fails
+   `moodle-plugin-ci install`, and with it the job, before any check of the plugin. The two "Install
+   moodle-plugin-ci" steps give npm a `script-shell` that drops exactly that command and hands every
+   other one to `sh` unchanged, so the leg tests against the bundles in core's git, the ones a site
+   serves. npm's own `ignore-scripts` would be shorter, but it also drops the dependencies' install
+   scripts: core 5.2's lock file does not list `@esbuild/linux-arm64`, so without esbuild's script
+   nothing that needs esbuild runs on an ARM64 runner. The step prints a line when it skipped the
+   command. Moodle 5.1 and older have no `postinstall`, so their legs print nothing and install as
+   before; if core renames the command, the download comes back and the line disappears.
 
 Upstream's inputs keep their names and defaults, job names and the file name are upstream's, so callers and tools that read callers
 (`uses: .../moodle-plugin-ci.yml`) work unchanged.

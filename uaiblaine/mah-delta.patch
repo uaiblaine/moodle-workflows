@@ -1,8 +1,8 @@
 diff --git a/.github/workflows/moodle-plugin-ci.yml b/.github/workflows/moodle-plugin-ci.yml
-index 5307418..79fa018 100644
+index 5307418..4914e63 100644
 --- a/.github/workflows/moodle-plugin-ci.yml
 +++ b/.github/workflows/moodle-plugin-ci.yml
-@@ -1,3 +1,32 @@
+@@ -1,3 +1,33 @@
 +# A copy of the MAH reusable workflow (moodle-an-hochschulen/moodle-workflows,
 +# .github/workflows/moodle-plugin-ci.yml at 756e15d), with these additions (UAIBLAINE.md):
 +# a dependency listed in plugin-dependencies that is not publicly readable is cloned with
@@ -15,8 +15,9 @@ index 5307418..79fa018 100644
 +# core 5.3's `grunt esm` would not rebuild identically; the runtime jobs install ffprobe
 +# (ffmpeg) when the runner lacks it; every third-party reference outside GitHub's own
 +# actions/* is pinned to a commit SHA, since the jobs carry PLUGIN_DEPENDENCIES_TOKEN and
-+# the GENERIC_* secrets; and an opt-in `validate-skip-table-prefix` input lets the
-+# Validating step pass when the table prefix is the only requirement it reports missing.
++# the GENERIC_* secrets; an opt-in `validate-skip-table-prefix` input lets the
++# Validating step pass when the table prefix is the only requirement it reports missing; and
++# the install skips core 5.2+'s npm postinstall, which downloads the React bundles again.
 +#
 +# Everything else stays MAH's on purpose, so `mdl ci <repo> --matrix` keeps deriving the
 +# same legs and gates from a caller's ci.yml: the file name (mdl-ci selects jobs whose
@@ -27,15 +28,15 @@ index 5307418..79fa018 100644
 +# The delta is the `secrets:` entry below, the two "Add plugin dependencies" steps, the
 +# Development Leftover Checker step, the Grunt, ESM build check, Jest and Install ffprobe
 +# steps, the `runner` input with the four `runs-on` lines, the Selenium image default and
-+# the setup-php inputs, the commit SHAs of the third-party references and the
-+# `validate-skip-table-prefix` input with the Validating step, kept as
-+# uaiblaine/mah-delta.patch.
++# the setup-php inputs, the commit SHAs of the third-party references, the
++# `validate-skip-table-prefix` input with the Validating step and the two "Install
++# moodle-plugin-ci" steps, kept as uaiblaine/mah-delta.patch.
 +# To follow MAH: fetch its file again, apply the patch, re-run actionlint, and update the
 +# commit named above.
  name: Moodle Plugin CI
  
  on:
-@@ -136,6 +165,16 @@ on:
+@@ -136,6 +166,16 @@ on:
          type: boolean
          required: false
          default: true
@@ -52,7 +53,7 @@ index 5307418..79fa018 100644
      secrets:
        GENERIC_USERNAME_1:
          description: Generic secret to pass a username to the workflow, if needed
-@@ -149,6 +188,9 @@ on:
+@@ -149,6 +189,9 @@ on:
        GENERIC_PASSWORD_2:
          description: Generic secret to pass another password to the workflow, if needed
          required: false
@@ -62,7 +63,7 @@ index 5307418..79fa018 100644
  
  permissions:
    contents: read
-@@ -160,7 +202,7 @@ concurrency:
+@@ -160,7 +203,7 @@ concurrency:
  jobs:
    preflight:
      name: Preflight
@@ -71,7 +72,7 @@ index 5307418..79fa018 100644
      outputs:
        matrix-static: ${{ steps.preflight-matrix.outputs.matrix-static }}
        matrix-run: ${{ steps.preflight-matrix.outputs.matrix-run }}
-@@ -350,7 +392,7 @@ jobs:
+@@ -350,7 +393,7 @@ jobs:
          uses: actions/checkout@v6
          with:
            repository: moodle-an-hochschulen/moodle-workflows
@@ -80,7 +81,7 @@ index 5307418..79fa018 100644
            path: preflight
            persist-credentials: false
  
-@@ -471,7 +513,7 @@ jobs:
+@@ -471,7 +514,7 @@ jobs:
  
    static:
      name: Static checks
@@ -89,7 +90,7 @@ index 5307418..79fa018 100644
      needs: preflight
  
      services:
-@@ -496,11 +538,19 @@ jobs:
+@@ -496,11 +539,19 @@ jobs:
            persist-credentials: false
  
        - name: Setup PHP ${{ matrix.php }}
@@ -98,9 +99,9 @@ index 5307418..79fa018 100644
 +        # On a self-hosted runner setup-php installs PHP from packages instead of GitHub's
 +        # prebuilt builds, which carry gd, intl, zip, sodium, exif and soap; core's composer
 +        # install needs gd at least (uaiblaine fork, see UAIBLAINE.md). opcache.enable_cli makes
-+        # setup-php switch the JIT on as well (opcache.jit=1235); on ARM64 that JIT crashes
-+        # PHP 8.4 while admin_apply_default_settings() loads Boost Union's settings.php, so it is
-+        # disabled there and opcache itself stays on.
++        # setup-php switch the JIT on as well (opcache.jit=1235), which is wrong on PHP 8.4: on
++        # ARM64 it crashes while admin_apply_default_settings() loads Boost Union's settings.php,
++        # and it breaks TCPDF's QR code encoder. So it is disabled and opcache itself stays on.
 +        env:
 +          runner: ${{ inputs.runner != '' && 'self-hosted' || '' }}
          with:
@@ -108,11 +109,11 @@ index 5307418..79fa018 100644
 -          extensions: ${{ matrix.extensions }}
 -          ini-values: max_input_vars=5000, opcache.enable_cli=1
 +          extensions: ${{ inputs.runner != '' && format('{0}{1}gd, intl, zip, sodium, exif, soap', matrix.extensions, matrix.extensions != '' && ', ' || '') || matrix.extensions }}
-+          ini-values: max_input_vars=5000, opcache.enable_cli=1${{ runner.arch == 'ARM64' && ', opcache.jit=disable' || '' }}
++          ini-values: max_input_vars=5000, opcache.enable_cli=1, opcache.jit=disable
            coverage: none
  
        - name: Initialise moodle-plugin-ci
-@@ -511,15 +561,40 @@ jobs:
+@@ -511,15 +562,40 @@ jobs:
            sudo locale-gen en_AU.UTF-8
            echo "NVM_DIR=$HOME/.nvm" >> $GITHUB_ENV
  
@@ -155,7 +156,37 @@ index 5307418..79fa018 100644
              fi
            done
  
-@@ -548,7 +623,7 @@ jobs:
+@@ -528,7 +604,28 @@ jobs:
+         run: ${{ inputs.pre-install-script }}
+ 
+       - name: Install moodle-plugin-ci
+-        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
++        # uaiblaine fork (UAIBLAINE.md): from Moodle 5.2 on, core's `npm install` ends in a root
++        # postinstall, `npm run update-packages`, which deletes the React bundles core tracks in
++        # git and downloads the same files again from esm.sh, once and with no retry, so one lost
++        # connection failed the job before any check of the plugin. npm runs every script through
++        # its `script-shell`: this one drops that command and hands any other to sh unchanged, so
++        # the dependencies' own install scripts (esbuild's binary, unrs-resolver's) still run and
++        # a branch without the postinstall (5.1 and older) installs as before.
++        run: |
++          cat > "$RUNNER_TEMP/npm-script-shell" <<'EOF'
++          #!/bin/sh
++          if [ "$1" = -c ] && [ "$2" = 'npm run update-packages' ]; then
++              : > "$0.skipped"
++              exit 0
++          fi
++          exec sh "$@"
++          EOF
++          chmod +x "$RUNNER_TEMP/npm-script-shell"
++          NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
++            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
++          if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
++            echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
++          fi
+         env:
+           DB: ${{ matrix.database }}
+           MOODLE_BRANCH: ${{ matrix.moodle-core-branch }}
+@@ -548,7 +645,7 @@ jobs:
          run: moodle-plugin-ci phpcs --max-warnings ${{ inputs.phpcs-max-warnings }}
  
        - name: Pull request content checker
@@ -164,7 +195,7 @@ index 5307418..79fa018 100644
          if: ${{ !cancelled() && github.event_name == 'pull_request' && (inputs.pr-check-diff-contains != '' || inputs.pr-check-diff-does-not-contain != '' || inputs.pr-check-body-contains != '' || inputs.pr-check-body-does-not-contain != '' || inputs.pr-check-files-changed != '' || inputs.pr-check-lines-changed != '' || inputs.pr-check-waived-users != '') }}
          with:
            github-token: ${{ github.token }}
-@@ -572,11 +647,43 @@ jobs:
+@@ -572,11 +669,43 @@ jobs:
            # Define patterns to search for
            PATTERNS=("@testme" "TODO" "<<<<<<< HEAD")
  
@@ -209,7 +240,7 @@ index 5307418..79fa018 100644
                FOUND_ISSUES=true
                echo ""
              fi
-@@ -592,7 +699,7 @@ jobs:
+@@ -592,7 +721,7 @@ jobs:
  
        - name: Plugin Codebase Completeness Checker
          if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-completeness != 'off' }}
@@ -218,7 +249,7 @@ index 5307418..79fa018 100644
          with:
            mode: ${{ needs.preflight.outputs.codebase-check-completeness }}
            plugin-dir: plugin
-@@ -600,13 +707,47 @@ jobs:
+@@ -600,13 +729,47 @@ jobs:
  
        - name: Language Pack Checker
          if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-languagepacks == 'true' }}
@@ -268,7 +299,7 @@ index 5307418..79fa018 100644
  
        - name: Check upgrade savepoints
          if: ${{ !cancelled() }}
-@@ -639,7 +780,7 @@ jobs:
+@@ -639,7 +802,7 @@ jobs:
        - name: Mustache Lint (with upstream templates and baseline file)
          if: ${{ !cancelled() && needs.preflight.outputs.mustache-lint-extended == 'true' }}
          continue-on-error: ${{ needs.preflight.outputs.mustache-continue-on-error == 'true' }}
@@ -277,7 +308,7 @@ index 5307418..79fa018 100644
  
        # Cleanup for the intermediate fix for https://github.com/moodlehq/moodle-plugin-ci/issues/400 (see above).
        - name: Remove ESLint symlinks for Mustache Lint on Moodle 5.1+
-@@ -655,9 +796,317 @@ jobs:
+@@ -655,9 +818,317 @@ jobs:
              done
            fi
  
@@ -596,7 +627,7 @@ index 5307418..79fa018 100644
  
        - name: Mark cancelled jobs as failed.
          if: ${{ cancelled() }}
-@@ -665,7 +1114,7 @@ jobs:
+@@ -665,7 +1136,7 @@ jobs:
  
    run:
      name: Runtime tests
@@ -605,7 +636,7 @@ index 5307418..79fa018 100644
      needs: preflight
      env:
        GENERIC_USERNAME_1: ${{ secrets.GENERIC_USERNAME_1 }}
-@@ -701,18 +1150,37 @@ jobs:
+@@ -701,18 +1172,37 @@ jobs:
  
        - name: Start additional service from Docker Compose
          if: ${{ inputs.docker-compose-file != '' }}
@@ -620,9 +651,9 @@ index 5307418..79fa018 100644
 +        # On a self-hosted runner setup-php installs PHP from packages instead of GitHub's
 +        # prebuilt builds, which carry gd, intl, zip, sodium, exif and soap; core's composer
 +        # install needs gd at least (uaiblaine fork, see UAIBLAINE.md). opcache.enable_cli makes
-+        # setup-php switch the JIT on as well (opcache.jit=1235); on ARM64 that JIT crashes
-+        # PHP 8.4 while admin_apply_default_settings() loads Boost Union's settings.php, so it is
-+        # disabled there and opcache itself stays on.
++        # setup-php switch the JIT on as well (opcache.jit=1235), which is wrong on PHP 8.4: on
++        # ARM64 it crashes while admin_apply_default_settings() loads Boost Union's settings.php,
++        # and it breaks TCPDF's QR code encoder. So it is disabled and opcache itself stays on.
 +        env:
 +          runner: ${{ inputs.runner != '' && 'self-hosted' || '' }}
          with:
@@ -630,7 +661,7 @@ index 5307418..79fa018 100644
 -          extensions: ${{ matrix.extensions }}
 -          ini-values: max_input_vars=5000, opcache.enable_cli=1
 +          extensions: ${{ inputs.runner != '' && format('{0}{1}gd, intl, zip, sodium, exif, soap', matrix.extensions, matrix.extensions != '' && ', ' || '') || matrix.extensions }}
-+          ini-values: max_input_vars=5000, opcache.enable_cli=1${{ runner.arch == 'ARM64' && ', opcache.jit=disable' || '' }}
++          ini-values: max_input_vars=5000, opcache.enable_cli=1, opcache.jit=disable
            coverage: none
  
 +      - name: Install ffprobe
@@ -647,7 +678,7 @@ index 5307418..79fa018 100644
        - name: Initialise moodle-plugin-ci
          run: |
            composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
-@@ -721,15 +1189,40 @@ jobs:
+@@ -721,15 +1211,40 @@ jobs:
            sudo locale-gen en_AU.UTF-8
            echo "NVM_DIR=$HOME/.nvm" >> $GITHUB_ENV
  
@@ -690,7 +721,37 @@ index 5307418..79fa018 100644
              fi
            done
  
-@@ -857,7 +1350,7 @@ jobs:
+@@ -791,7 +1306,28 @@ jobs:
+           done
+ 
+       - name: Install moodle-plugin-ci
+-        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
++        # uaiblaine fork (UAIBLAINE.md): from Moodle 5.2 on, core's `npm install` ends in a root
++        # postinstall, `npm run update-packages`, which deletes the React bundles core tracks in
++        # git and downloads the same files again from esm.sh, once and with no retry, so one lost
++        # connection failed the job before any check of the plugin. npm runs every script through
++        # its `script-shell`: this one drops that command and hands any other to sh unchanged, so
++        # the dependencies' own install scripts (esbuild's binary, unrs-resolver's) still run and
++        # a branch without the postinstall (5.1 and older) installs as before.
++        run: |
++          cat > "$RUNNER_TEMP/npm-script-shell" <<'EOF'
++          #!/bin/sh
++          if [ "$1" = -c ] && [ "$2" = 'npm run update-packages' ]; then
++              : > "$0.skipped"
++              exit 0
++          fi
++          exec sh "$@"
++          EOF
++          chmod +x "$RUNNER_TEMP/npm-script-shell"
++          NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
++            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
++          if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
++            echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
++          fi
+         env:
+           DB: ${{ matrix.database }}
+           MOODLE_BRANCH: ${{ matrix.moodle-core-branch }}
+@@ -857,7 +1393,7 @@ jobs:
            # Moodle directory mounted at the same path for file uploads in Behat).
            docker run -d --rm --name=selenium --network=host --shm-size=2g \
              -v "$MOODLE_DIR:$MOODLE_DIR" \
@@ -699,7 +760,7 @@ index 5307418..79fa018 100644
  
            # Moodle 5.1+ serves the site from the public subdirectory.
            DOCROOT="$MOODLE_DIR"
-@@ -1019,7 +1512,7 @@ jobs:
+@@ -1019,7 +1555,7 @@ jobs:
  
    verify:
      name: Runtime verification
