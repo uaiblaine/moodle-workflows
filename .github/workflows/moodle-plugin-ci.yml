@@ -10,8 +10,9 @@
 # core 5.3's `grunt esm` would not rebuild identically; the runtime jobs install ffprobe
 # (ffmpeg) when the runner lacks it; every third-party reference outside GitHub's own
 # actions/* is pinned to a commit SHA, since the jobs carry PLUGIN_DEPENDENCIES_TOKEN and
-# the GENERIC_* secrets; and an opt-in `validate-skip-table-prefix` input lets the
-# Validating step pass when the table prefix is the only requirement it reports missing.
+# the GENERIC_* secrets; an opt-in `validate-skip-table-prefix` input lets the
+# Validating step pass when the table prefix is the only requirement it reports missing; and
+# the install skips core 5.2+'s npm postinstall, which downloads the React bundles again.
 #
 # Everything else stays MAH's on purpose, so `mdl ci <repo> --matrix` keeps deriving the
 # same legs and gates from a caller's ci.yml: the file name (mdl-ci selects jobs whose
@@ -22,9 +23,9 @@
 # The delta is the `secrets:` entry below, the two "Add plugin dependencies" steps, the
 # Development Leftover Checker step, the Grunt, ESM build check, Jest and Install ffprobe
 # steps, the `runner` input with the four `runs-on` lines, the Selenium image default and
-# the setup-php inputs, the commit SHAs of the third-party references and the
-# `validate-skip-table-prefix` input with the Validating step, kept as
-# uaiblaine/mah-delta.patch.
+# the setup-php inputs, the commit SHAs of the third-party references, the
+# `validate-skip-table-prefix` input with the Validating step and the two "Install
+# moodle-plugin-ci" steps, kept as uaiblaine/mah-delta.patch.
 # To follow MAH: fetch its file again, apply the patch, re-run actionlint, and update the
 # commit named above.
 name: Moodle Plugin CI
@@ -603,7 +604,28 @@ jobs:
         run: ${{ inputs.pre-install-script }}
 
       - name: Install moodle-plugin-ci
-        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+        # uaiblaine fork (UAIBLAINE.md): from Moodle 5.2 on, core's `npm install` ends in a root
+        # postinstall, `npm run update-packages`, which deletes the React bundles core tracks in
+        # git and downloads the same files again from esm.sh, once and with no retry, so one lost
+        # connection failed the job before any check of the plugin. npm runs every script through
+        # its `script-shell`: this one drops that command and hands any other to sh unchanged, so
+        # the dependencies' own install scripts (esbuild's binary, unrs-resolver's) still run and
+        # a branch without the postinstall (5.1 and older) installs as before.
+        run: |
+          cat > "$RUNNER_TEMP/npm-script-shell" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = -c ] && [ "$2" = 'npm run update-packages' ]; then
+              : > "$0.skipped"
+              exit 0
+          fi
+          exec sh "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/npm-script-shell"
+          NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
+            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+          if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
+            echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
+          fi
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ matrix.moodle-core-branch }}
@@ -1284,7 +1306,28 @@ jobs:
           done
 
       - name: Install moodle-plugin-ci
-        run: moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+        # uaiblaine fork (UAIBLAINE.md): from Moodle 5.2 on, core's `npm install` ends in a root
+        # postinstall, `npm run update-packages`, which deletes the React bundles core tracks in
+        # git and downloads the same files again from esm.sh, once and with no retry, so one lost
+        # connection failed the job before any check of the plugin. npm runs every script through
+        # its `script-shell`: this one drops that command and hands any other to sh unchanged, so
+        # the dependencies' own install scripts (esbuild's binary, unrs-resolver's) still run and
+        # a branch without the postinstall (5.1 and older) installs as before.
+        run: |
+          cat > "$RUNNER_TEMP/npm-script-shell" <<'EOF'
+          #!/bin/sh
+          if [ "$1" = -c ] && [ "$2" = 'npm run update-packages' ]; then
+              : > "$0.skipped"
+              exit 0
+          fi
+          exec sh "$@"
+          EOF
+          chmod +x "$RUNNER_TEMP/npm-script-shell"
+          NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
+            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+          if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
+            echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
+          fi
         env:
           DB: ${{ matrix.database }}
           MOODLE_BRANCH: ${{ matrix.moodle-core-branch }}
