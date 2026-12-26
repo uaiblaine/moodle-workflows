@@ -1116,7 +1116,9 @@ jobs:
                   return 0
               fi
               npx grunt jsconfig || return 1
-              npx jest --ci "$plugin/js/esm/tests"
+              # By default Jest starts a worker per processor but one, whatever the memory: on a host that
+              # runs several jobs at once the kernel killed them (SIGKILL) and the rest timed out.
+              npx jest --ci --maxWorkers=2 "$plugin/js/esm/tests"
           }
           MOODLE_DIR=$(grep '^MOODLE_DIR=' ci/.env 2>/dev/null | cut -d= -f2-) || true
           PLUGIN_DIR=$(grep '^PLUGIN_DIR=' ci/.env 2>/dev/null | cut -d= -f2-) || true
