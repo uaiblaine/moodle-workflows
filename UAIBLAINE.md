@@ -55,10 +55,14 @@ they can be re-applied on top of upstream.
    `js/esm/tests`: Moodle 5.3+ ships `jest.config.js` at the root (testMatch
    `**/esm/tests/**/*.test.{ts,tsx}`, jsdom, ts-jest with `tsconfig.jest.json`, Testing Library,
    jest-dom), which needs the generated `tsconfig.aliases.json`, so the step runs
-   `npx grunt jsconfig` and then `npx jest --ci <plugin path relative to the Moodle root>/js/esm/tests`
-   from the Moodle root. A plugin without `js/esm/tests` skips silently; a core without
+   `npx grunt jsconfig` and then
+   `npx jest --ci --maxWorkers=2 <plugin path relative to the Moodle root>/js/esm/tests` from the
+   Moodle root. Two workers, because Jest's default is one per processor but one, whatever the
+   memory: nine on the Mac mini, which runs up to six jobs in 16 GB, and there the kernel killed
+   them (2026-12-26). theme_dimensions' suite (1038 tests) peaks at 1.7 GB with two and
+   2.3 GB with three. A plugin without `js/esm/tests` skips silently; a core without
    `jest.config.js` (5.2 and older) prints that it skips and passes; a failing test fails the job.
-   The shell function is `bin/lib/esm-jest.sh`'s in `uaiblaine/moodle-dev`, copied verbatim; `mdl ci`
+   The shell function is `bin/lib/esm-jest.sh`'s in `uaiblaine/moodle-dev`, kept in step; `mdl ci`
    runs the same step as `jest` (`--only jest`).
 6. **ESM build check.** After Grunt, an `ESM build check` step rebuilds the installed plugin copy's
    `js/esm` with core's `npx grunt esm` and fails if it differs from the committed `js/esm`
