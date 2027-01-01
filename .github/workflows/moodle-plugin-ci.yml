@@ -1,5 +1,5 @@
 # A copy of the MAH reusable workflow (moodle-an-hochschulen/moodle-workflows,
-# .github/workflows/moodle-plugin-ci.yml at 756e15d), with these additions (UAIBLAINE.md):
+# .github/workflows/moodle-plugin-ci.yml at 7e722d5), with these additions (UAIBLAINE.md):
 # a dependency listed in plugin-dependencies that is not publicly readable is cloned with
 # the PLUGIN_DEPENDENCIES_TOKEN secret (MAH clones every dependency anonymously and has no
 # input to authenticate it, so a plugin depending on a private repository cannot use it);
@@ -11,18 +11,20 @@
 # (ffmpeg) when the runner lacks it; every third-party reference outside GitHub's own
 # actions/* is pinned to a commit SHA, since the jobs carry PLUGIN_DEPENDENCIES_TOKEN and
 # the GENERIC_* secrets; an opt-in `validate-skip-table-prefix` input lets the
-# Validating step pass when the table prefix is the only requirement it reports missing; and
-# the install skips core 5.2+'s npm postinstall, which downloads the React bundles again.
+# Validating step pass when the table prefix is the only requirement it reports missing;
+# the install skips core 5.2+'s npm postinstall, which downloads the React bundles again; the
+# steps that download something try again when the connection drops; and a change of documents
+# alone runs every check unless the caller asks otherwise (`skip-non-code-changes`).
 #
 # Everything else stays MAH's on purpose, so `mdl ci <repo> --matrix` keeps deriving the
 # same legs and gates from a caller's ci.yml: the file name (mdl-ci selects jobs whose
-# `uses` matches moodle-plugin-ci.yml), every input name and default, the matrix (read
+# `uses` matches moodle-plugin-ci.yml), every input name and every default but skip-non-code-changes', the matrix (read
 # from MAH's matrix.json at run time, the same file `mdl ci --refresh-matrix` vendors)
 # and MAH's composite actions (still referenced from MAH, at the pinned commit).
 #
-# The delta is the `secrets:` entry below, the two "Add plugin dependencies" steps, the
+# The delta is the `secrets:` entry below, the Initialise and the two "Add plugin dependencies" steps, the
 # Development Leftover Checker step, the Grunt, ESM build check, Jest and Install ffprobe
-# steps, the `runner` input with the four `runs-on` lines, the Selenium image default and
+# steps, the `runner` input with the five `runs-on` lines, the Selenium image default and
 # the setup-php inputs, the commit SHAs of the third-party references, the
 # `validate-skip-table-prefix` input with the Validating step and the two "Install
 # moodle-plugin-ci" steps, kept as uaiblaine/mah-delta.patch.
@@ -85,6 +87,11 @@ on:
         required: false
       behat-slices:
         description: Number of parallel Behat slices to split the Behat run across (1 = no splitting). Each slice runs a subset of the plugin's Behat feature files in its own job, distributed by scenario count.
+        type: number
+        required: false
+        default: 1
+      behat-webserver-workers:
+        description: Number of worker processes of the PHP built-in web server which serves the Behat site (1 = a single process which handles one request at a time). Set it to more than 1 if the plugin lets the site make HTTP requests to its own wwwroot during a Behat scenario.
         type: number
         required: false
         default: 1
@@ -176,6 +183,26 @@ on:
         type: boolean
         required: false
         default: false
+      skip-non-code-changes:
+        description: Skip the static checks, the runtime tests and the runtime verification if a push or pull request changes only files which match the non-code-paths patterns (uaiblaine fork; off by default, since the plugins have tests that read README.md and docs)
+        type: boolean
+        required: false
+        default: false
+      non-code-paths:
+        description: Newline-separated patterns of files which do not require code tests, in .gitignore style with *, ? and ** (a pattern with a slash is relative to the repository root, a pattern without a slash matches files in all directories). Replaces the default list.
+        type: string
+        required: false
+        default: |
+          /*.md
+          /*.txt
+          /.github/*.md
+          /.github/ISSUE_TEMPLATE/*
+          /.github/PULL_REQUEST_TEMPLATE/*
+          /docs/**
+          /pix/**/*.png
+          /pix/**/*.svg
+          /pix/**/*.jpg
+          /pix/**/*.gif
     secrets:
       GENERIC_USERNAME_1:
         description: Generic secret to pass a username to the workflow, if needed
@@ -217,6 +244,8 @@ jobs:
       codebase-check-completeness: ${{ steps.resolve-inputs.outputs.codebase-check-completeness }}
       codebase-check-completeness-casesensitive: ${{ steps.resolve-inputs.outputs.codebase-check-completeness-casesensitive }}
       codebase-check-languagepacks: ${{ steps.resolve-inputs.outputs.codebase-check-languagepacks }}
+      code-changes: ${{ steps.detect-code-changes.outputs.code-changes }}
+      pull-request: ${{ steps.pull-request.outputs.pull-request }}
     steps:
       - name: Checkout calling plugin repository
         uses: actions/checkout@v6
@@ -330,6 +359,7 @@ jobs:
           INPUT_CODEBASE_CHECK_COMPLETENESS: ${{ inputs.codebase-check-completeness }}
           INPUT_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE: ${{ inputs.codebase-check-completeness-casesensitive }}
           INPUT_CODEBASE_CHECK_LANGUAGEPACKS: ${{ inputs.codebase-check-languagepacks }}
+          INPUT_SKIP_NON_CODE_CHANGES: ${{ inputs.skip-non-code-changes }}
           VAR_PHPCS_CONTINUE_ON_ERROR: ${{ vars.MOODLE_PLUGIN_CI_PHPCS_CONTINUE_ON_ERROR }}
           VAR_MUSTACHE_CONTINUE_ON_ERROR: ${{ vars.MOODLE_PLUGIN_CI_MUSTACHE_CONTINUE_ON_ERROR }}
           VAR_SCSS_DEPRECATIONS: ${{ vars.MOODLE_PLUGIN_CI_SCSS_DEPRECATIONS }}
@@ -337,6 +367,7 @@ jobs:
           VAR_CODEBASE_CHECK_COMPLETENESS: ${{ vars.MOODLE_PLUGIN_CI_CODEBASE_CHECK_COMPLETENESS }}
           VAR_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE: ${{ vars.MOODLE_PLUGIN_CI_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE }}
           VAR_CODEBASE_CHECK_LANGUAGEPACKS: ${{ vars.MOODLE_PLUGIN_CI_CODEBASE_CHECK_LANGUAGEPACKS }}
+          VAR_SKIP_NON_CODE_CHANGES: ${{ vars.MOODLE_PLUGIN_CI_SKIP_NON_CODE_CHANGES }}
         run: |
           # Usage: resolve <input name> <input value> <variable name> <variable value> <default value> <allowed values>
           # (the allowed values are given as a single space-separated string)
@@ -376,6 +407,29 @@ jobs:
           resolve codebase-check-completeness "$INPUT_CODEBASE_CHECK_COMPLETENESS" MOODLE_PLUGIN_CI_CODEBASE_CHECK_COMPLETENESS "$VAR_CODEBASE_CHECK_COMPLETENESS" standard "off standard extended"
           resolve codebase-check-completeness-casesensitive "$INPUT_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE" MOODLE_PLUGIN_CI_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE "$VAR_CODEBASE_CHECK_COMPLETENESS_CASESENSITIVE" true "true false"
           resolve codebase-check-languagepacks "$INPUT_CODEBASE_CHECK_LANGUAGEPACKS" MOODLE_PLUGIN_CI_CODEBASE_CHECK_LANGUAGEPACKS "$VAR_CODEBASE_CHECK_LANGUAGEPACKS" true "true false"
+          resolve skip-non-code-changes "$INPUT_SKIP_NON_CODE_CHANGES" MOODLE_PLUGIN_CI_SKIP_NON_CODE_CHANGES "$VAR_SKIP_NON_CODE_CHANGES" false "true false"
+
+      - name: Detect code changes
+        id: detect-code-changes
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/detect-code-changes@7e722d51f4536d771e76d2b5fb9dbc7e09755d0a # main 2027-01-01
+        with:
+          enabled: ${{ steps.resolve-inputs.outputs.skip-non-code-changes }}
+          plugin-dir: calling-repo
+          non-code-paths: ${{ inputs.non-code-paths }}
+
+      - name: Check for pull request
+        id: pull-request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          # The pull request checks job only runs for pull requests, its steps decide on their own if they are configured.
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "This is a pull request, the pull request checks will be run."
+            echo "pull-request=true" >> $GITHUB_OUTPUT
+          else
+            echo "This is no pull request, the pull request checks will be skipped."
+            echo "pull-request=false" >> $GITHUB_OUTPUT
+          fi
 
       - name: Check for Mustache Lint upstream and baseline files
         id: mustache-lint-files
@@ -393,7 +447,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: moodle-an-hochschulen/moodle-workflows
-          ref: d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
+          ref: 7e722d51f4536d771e76d2b5fb9dbc7e09755d0a # main 2027-01-01
           path: preflight
           persist-credentials: false
 
@@ -512,10 +566,32 @@ jobs:
           echo "Matrix for verify job:"
           echo "${{ steps.preflight-matrix.outputs.matrix-verify }}"
 
+  pull-request:
+    name: Pull request checks
+    runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
+    needs: preflight
+    if: ${{ needs.preflight.outputs.pull-request == 'true' }}
+
+    steps:
+      # The pr-check-waived-users parameter is no check of its own, it only exempts users from the other checks.
+      - name: Pull request content checker
+        uses: JJ/github-pr-contains-action@604f9d29050fb9dd55ba242a822f36f1639c4ef7 # releases/v14 2026-09-14
+        if: ${{ inputs.pr-check-diff-contains != '' || inputs.pr-check-diff-does-not-contain != '' || inputs.pr-check-body-contains != '' || inputs.pr-check-body-does-not-contain != '' || inputs.pr-check-files-changed != '' || inputs.pr-check-lines-changed != '' }}
+        with:
+          github-token: ${{ github.token }}
+          diffContains: ${{ inputs.pr-check-diff-contains }}
+          diffDoesNotContain: ${{ inputs.pr-check-diff-does-not-contain }}
+          bodyContains: ${{ inputs.pr-check-body-contains }}
+          bodyDoesNotContain: ${{ inputs.pr-check-body-does-not-contain }}
+          filesChanged: ${{ inputs.pr-check-files-changed }}
+          linesChanged: ${{ inputs.pr-check-lines-changed }}
+          waivedUsers: ${{ inputs.pr-check-waived-users }}
+
   static:
     name: Static checks
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     needs: preflight
+    if: ${{ needs.preflight.outputs.code-changes == 'true' }}
 
     services:
       postgres:
@@ -556,7 +632,43 @@ jobs:
 
       - name: Initialise moodle-plugin-ci
         run: |
-          composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
+          # uaiblaine fork (UAIBLAINE.md, change 11): moodle-dev's bin/lib/net-retry.sh, verbatim.
+          cat > "$RUNNER_TEMP/net-retry.sh" <<'EOF'
+          # net_failed <file>: whether the output of a failed command names a connection that did not
+          # work. Blanks are dropped from both sides first, because moodle-plugin-ci prints an error in a
+          # box of 80 columns that breaks lines in the middle of a word. A missing repository, branch or
+          # package and a refused login are answers, not failures of the network, and match nothing.
+          net_failed() {
+              LC_ALL=C tr -d '[:space:]' <"$1" | grep -qE 'Couldnotresolve(host|proxy)|Failedtoconnectto|Couldnotconnecttoserver|Connection(timedout|resetbypeer)|Operationtimedout|Networkisunreachable|TLSconnecterror|SSL_ERROR_SYSCALL|unexpecteddisconnect|earlyEOF|RPCfailed|curlerror(6|7|16|18|28|35|52|55|56|92)|returnederror:(429|50[0234])|npmerror(code|errno)(ENETUNREACH|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EHOSTUNREACH|ERR_SOCKET_TIMEOUT)|Node\.jsinstallationfailed'
+          }
+
+          # net_retry <clean-up command> <command> [arguments...]: runs the command up to four times,
+          # waiting NET_RETRY_WAITS between them and running the clean-up first. Any other failure is
+          # returned at once. A network that never came back returns 75 (EX_TEMPFAIL), so that a caller
+          # tells it from the command's own answer. Works under `bash -e`, with pipefail or without.
+          net_retry() {
+              local cleanup="$1" log status wait
+              shift
+              log="$(mktemp)"
+              for wait in ${NET_RETRY_WAITS:-15 45 90} last; do
+                  { if "$@"; then echo 0 >"$log.status"; else echo $? >"$log.status"; fi; } 2>&1 | tee "$log"
+                  status="$(cat "$log.status")"
+                  if [ "$status" = 0 ] || ! net_failed "$log"; then break; fi
+                  if [ "$wait" = last ]; then
+                      echo "::error::The network failed four times, not the code: run the job again ($1)."
+                      status=75
+                      break
+                  fi
+                  echo "::warning::The network failed, not the code: trying again in $wait seconds ($1)."
+                  sleep "$wait"
+                  eval "$cleanup"
+              done
+              rm -f "$log" "$log.status"
+              return "$status"
+          }
+          EOF
+          . "$RUNNER_TEMP/net-retry.sh"
+          net_retry 'rm -rf ci' composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
           echo $(cd ci/bin; pwd) >> $GITHUB_PATH
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
@@ -578,20 +690,25 @@ jobs:
           if [ -n "$DEPENDENCIES_TOKEN" ]; then
             echo "::add-mask::$DEPENDENCIES_TOKEN"
           fi
+          . "$RUNNER_TEMP/net-retry.sh"
           # Process plugin dependencies line by line, skipping empty lines
           printf '%s\n' "$PLUGIN_DEPENDENCIES" | while IFS=',' read -r repo branch; do
             # Skip empty lines
             if [ -n "$repo" ] && [ -n "$branch" ]; then
               echo "Adding plugin dependency: $repo (branch: $branch)"
-              if GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$repo.git" HEAD > /dev/null 2>&1; then
-                moodle-plugin-ci add-plugin --branch "$branch" "$repo"
+              probe=0
+              GIT_TERMINAL_PROMPT=0 net_retry : git ls-remote "https://github.com/$repo.git" HEAD || probe=$?
+              if [ "$probe" = 75 ]; then
+                exit 1
+              elif [ "$probe" = 0 ]; then
+                net_retry : moodle-plugin-ci add-plugin --branch "$branch" "$repo"
               elif [ -n "$DEPENDENCIES_TOKEN" ]; then
                 echo "$repo is not publicly readable, cloning it with the PLUGIN_DEPENDENCIES_TOKEN secret."
                 GIT_TERMINAL_PROMPT=0 \
                   GIT_CONFIG_COUNT=1 \
                   GIT_CONFIG_KEY_0="url.https://x-access-token:${DEPENDENCIES_TOKEN}@github.com/${repo}.insteadOf" \
                   GIT_CONFIG_VALUE_0="https://github.com/${repo}" \
-                  moodle-plugin-ci add-plugin --branch "$branch" "$repo"
+                  net_retry : moodle-plugin-ci add-plugin --branch "$branch" "$repo"
               else
                 echo "::error::The plugin dependency $repo is not publicly readable and no PLUGIN_DEPENDENCIES_TOKEN secret reached this workflow. Map it in the secrets block of the calling ci.yml job; pull requests from forks and from Dependabot never receive secrets."
                 exit 1
@@ -621,8 +738,18 @@ jobs:
           exec sh "$@"
           EOF
           chmod +x "$RUNNER_TEMP/npm-script-shell"
+          . "$RUNNER_TEMP/net-retry.sh"
+          # A lost connection leaves half a Moodle behind, which the next attempt would trip over.
+          forget_install() {
+            rm -rf moodle moodledata
+            if [ "$DB" = pgsql ]; then
+              psql -h 127.0.0.1 -U postgres -c 'DROP DATABASE IF EXISTS moodle'
+            else
+              mysql -h 127.0.0.1 -u root -e 'DROP DATABASE IF EXISTS moodle'
+            fi
+          }
           NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
-            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+            net_retry forget_install moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
           if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
             echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
           fi
@@ -643,19 +770,6 @@ jobs:
         if: ${{ !cancelled() }}
         continue-on-error: ${{ needs.preflight.outputs.phpcs-continue-on-error == 'true' }}
         run: moodle-plugin-ci phpcs --max-warnings ${{ inputs.phpcs-max-warnings }}
-
-      - name: Pull request content checker
-        uses: JJ/github-pr-contains-action@604f9d29050fb9dd55ba242a822f36f1639c4ef7 # releases/v14 2026-09-14
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && (inputs.pr-check-diff-contains != '' || inputs.pr-check-diff-does-not-contain != '' || inputs.pr-check-body-contains != '' || inputs.pr-check-body-does-not-contain != '' || inputs.pr-check-files-changed != '' || inputs.pr-check-lines-changed != '' || inputs.pr-check-waived-users != '') }}
-        with:
-          github-token: ${{ github.token }}
-          diffContains: ${{ inputs.pr-check-diff-contains }}
-          diffDoesNotContain: ${{ inputs.pr-check-diff-does-not-contain }}
-          bodyContains: ${{ inputs.pr-check-body-contains }}
-          bodyDoesNotContain: ${{ inputs.pr-check-body-does-not-contain }}
-          filesChanged: ${{ inputs.pr-check-files-changed }}
-          linesChanged: ${{ inputs.pr-check-lines-changed }}
-          waivedUsers: ${{ inputs.pr-check-waived-users }}
 
       - name: Moodle PHPDoc Checker
         if: ${{ !cancelled() }}
@@ -721,7 +835,7 @@ jobs:
 
       - name: Plugin Codebase Completeness Checker
         if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-completeness != 'off' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/codebase-check@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/codebase-check@7e722d51f4536d771e76d2b5fb9dbc7e09755d0a # main 2027-01-01
         with:
           mode: ${{ needs.preflight.outputs.codebase-check-completeness }}
           plugin-dir: plugin
@@ -729,7 +843,7 @@ jobs:
 
       - name: Language Pack Checker
         if: ${{ !cancelled() && needs.preflight.outputs.codebase-check-languagepacks == 'true' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/languagepack-check@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/languagepack-check@7e722d51f4536d771e76d2b5fb9dbc7e09755d0a # main 2027-01-01
         with:
           plugin-dir: plugin
 
@@ -802,7 +916,7 @@ jobs:
       - name: Mustache Lint (with upstream templates and baseline file)
         if: ${{ !cancelled() && needs.preflight.outputs.mustache-lint-extended == 'true' }}
         continue-on-error: ${{ needs.preflight.outputs.mustache-continue-on-error == 'true' }}
-        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/mustache-lint@d22a661ef5479d20b9c8ff63210a111a799c7057 # main 2026-11-14
+        uses: moodle-an-hochschulen/moodle-workflows/.github/actions/mustache-lint@7e722d51f4536d771e76d2b5fb9dbc7e09755d0a # main 2027-01-01
 
       # Cleanup for the intermediate fix for https://github.com/moodlehq/moodle-plugin-ci/issues/400 (see above).
       - name: Remove ESLint symlinks for Mustache Lint on Moodle 5.1+
@@ -1140,6 +1254,7 @@ jobs:
     name: Runtime tests
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     needs: preflight
+    if: ${{ needs.preflight.outputs.code-changes == 'true' }}
     env:
       GENERIC_USERNAME_1: ${{ secrets.GENERIC_USERNAME_1 }}
       GENERIC_PASSWORD_1: ${{ secrets.GENERIC_PASSWORD_1 }}
@@ -1207,7 +1322,43 @@ jobs:
 
       - name: Initialise moodle-plugin-ci
         run: |
-          composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
+          # uaiblaine fork (UAIBLAINE.md, change 11): moodle-dev's bin/lib/net-retry.sh, verbatim.
+          cat > "$RUNNER_TEMP/net-retry.sh" <<'EOF'
+          # net_failed <file>: whether the output of a failed command names a connection that did not
+          # work. Blanks are dropped from both sides first, because moodle-plugin-ci prints an error in a
+          # box of 80 columns that breaks lines in the middle of a word. A missing repository, branch or
+          # package and a refused login are answers, not failures of the network, and match nothing.
+          net_failed() {
+              LC_ALL=C tr -d '[:space:]' <"$1" | grep -qE 'Couldnotresolve(host|proxy)|Failedtoconnectto|Couldnotconnecttoserver|Connection(timedout|resetbypeer)|Operationtimedout|Networkisunreachable|TLSconnecterror|SSL_ERROR_SYSCALL|unexpecteddisconnect|earlyEOF|RPCfailed|curlerror(6|7|16|18|28|35|52|55|56|92)|returnederror:(429|50[0234])|npmerror(code|errno)(ENETUNREACH|ETIMEDOUT|ECONNRESET|ECONNREFUSED|EAI_AGAIN|ENOTFOUND|EHOSTUNREACH|ERR_SOCKET_TIMEOUT)|Node\.jsinstallationfailed'
+          }
+
+          # net_retry <clean-up command> <command> [arguments...]: runs the command up to four times,
+          # waiting NET_RETRY_WAITS between them and running the clean-up first. Any other failure is
+          # returned at once. A network that never came back returns 75 (EX_TEMPFAIL), so that a caller
+          # tells it from the command's own answer. Works under `bash -e`, with pipefail or without.
+          net_retry() {
+              local cleanup="$1" log status wait
+              shift
+              log="$(mktemp)"
+              for wait in ${NET_RETRY_WAITS:-15 45 90} last; do
+                  { if "$@"; then echo 0 >"$log.status"; else echo $? >"$log.status"; fi; } 2>&1 | tee "$log"
+                  status="$(cat "$log.status")"
+                  if [ "$status" = 0 ] || ! net_failed "$log"; then break; fi
+                  if [ "$wait" = last ]; then
+                      echo "::error::The network failed four times, not the code: run the job again ($1)."
+                      status=75
+                      break
+                  fi
+                  echo "::warning::The network failed, not the code: trying again in $wait seconds ($1)."
+                  sleep "$wait"
+                  eval "$cleanup"
+              done
+              rm -f "$log" "$log.status"
+              return "$status"
+          }
+          EOF
+          . "$RUNNER_TEMP/net-retry.sh"
+          net_retry 'rm -rf ci' composer create-project -n --no-dev --prefer-dist moodlehq/moodle-plugin-ci ci ^4
           echo $(cd ci/bin; pwd) >> $GITHUB_PATH
           echo $(cd ci/vendor/bin; pwd) >> $GITHUB_PATH
           sudo locale-gen en_AU.UTF-8
@@ -1229,20 +1380,25 @@ jobs:
           if [ -n "$DEPENDENCIES_TOKEN" ]; then
             echo "::add-mask::$DEPENDENCIES_TOKEN"
           fi
+          . "$RUNNER_TEMP/net-retry.sh"
           # Process plugin dependencies line by line, skipping empty lines
           printf '%s\n' "$PLUGIN_DEPENDENCIES" | while IFS=',' read -r repo branch; do
             # Skip empty lines
             if [ -n "$repo" ] && [ -n "$branch" ]; then
               echo "Adding plugin dependency: $repo (branch: $branch)"
-              if GIT_TERMINAL_PROMPT=0 git ls-remote "https://github.com/$repo.git" HEAD > /dev/null 2>&1; then
-                moodle-plugin-ci add-plugin --branch "$branch" "$repo"
+              probe=0
+              GIT_TERMINAL_PROMPT=0 net_retry : git ls-remote "https://github.com/$repo.git" HEAD || probe=$?
+              if [ "$probe" = 75 ]; then
+                exit 1
+              elif [ "$probe" = 0 ]; then
+                net_retry : moodle-plugin-ci add-plugin --branch "$branch" "$repo"
               elif [ -n "$DEPENDENCIES_TOKEN" ]; then
                 echo "$repo is not publicly readable, cloning it with the PLUGIN_DEPENDENCIES_TOKEN secret."
                 GIT_TERMINAL_PROMPT=0 \
                   GIT_CONFIG_COUNT=1 \
                   GIT_CONFIG_KEY_0="url.https://x-access-token:${DEPENDENCIES_TOKEN}@github.com/${repo}.insteadOf" \
                   GIT_CONFIG_VALUE_0="https://github.com/${repo}" \
-                  moodle-plugin-ci add-plugin --branch "$branch" "$repo"
+                  net_retry : moodle-plugin-ci add-plugin --branch "$branch" "$repo"
               else
                 echo "::error::The plugin dependency $repo is not publicly readable and no PLUGIN_DEPENDENCIES_TOKEN secret reached this workflow. Map it in the secrets block of the calling ci.yml job; pull requests from forks and from Dependabot never receive secrets."
                 exit 1
@@ -1325,8 +1481,18 @@ jobs:
           exec sh "$@"
           EOF
           chmod +x "$RUNNER_TEMP/npm-script-shell"
+          . "$RUNNER_TEMP/net-retry.sh"
+          # A lost connection leaves half a Moodle behind, which the next attempt would trip over.
+          forget_install() {
+            rm -rf moodle moodledata
+            if [ "$DB" = pgsql ]; then
+              psql -h 127.0.0.1 -U postgres -c 'DROP DATABASE IF EXISTS moodle'
+            else
+              mysql -h 127.0.0.1 -u root -e 'DROP DATABASE IF EXISTS moodle'
+            fi
+          }
           NPM_CONFIG_SCRIPT_SHELL="$RUNNER_TEMP/npm-script-shell" \
-            moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
+            net_retry forget_install moodle-plugin-ci install --plugin ./plugin --db-host=127.0.0.1
           if [ -e "$RUNNER_TEMP/npm-script-shell.skipped" ]; then
             echo "Skipped core's update-packages: the JavaScript bundles are the ones tracked in core's git."
           fi
@@ -1387,9 +1553,17 @@ jobs:
       # immediately if it dies and logs its output and exit codes for later diagnosis.
       - name: Start Selenium and PHP web server for Behat
         if: ${{ !cancelled() }}
+        env:
+          BEHAT_WEBSERVER_WORKERS: ${{ inputs.behat-webserver-workers }}
         run: |
           MOODLE_DIR="${{ github.workspace }}/moodle"
           WEBSERVER_LOG="${{ runner.temp }}/php-webserver.log"
+
+          # Accept only a positive integer as number of web server workers.
+          if ! [[ "$BEHAT_WEBSERVER_WORKERS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::Invalid value '$BEHAT_WEBSERVER_WORKERS' for the input behat-webserver-workers. It must be a positive integer."
+            exit 1
+          fi
 
           # Start Selenium with the same options as moodle-plugin-ci does (host networking, shared memory,
           # Moodle directory mounted at the same path for file uploads in Behat).
@@ -1409,9 +1583,21 @@ jobs:
           # A plain Bash loop is used instead of a systemd transient unit (systemd-run with Restart=always) because it
           # needs no sudo, runs as the runner user with the PHP from setup-php, writes its log to a plain file and
           # can be tested locally.
+          # By default, the PHP built-in web server is a single process which handles one request at a time. A request
+          # which the site makes to its own wwwroot while rendering a page then waits for the page request to finish
+          # and runs into its timeout. If the plugin needs such requests, it can ask for several worker processes via
+          # the behat-webserver-workers input which is passed to the server as PHP_CLI_SERVER_WORKERS. With several
+          # workers, the supervisor loop below still restarts the server if its main process exits (the workers exit
+          # with it). A crashed worker, however, is not replaced by the main process and is neither restarted nor
+          # logged by the supervisor loop, as the server process as a whole keeps running. See the README for details.
           cat > "${{ runner.temp }}/php-webserver-supervisor.sh" <<'EOF'
           #!/bin/bash
           DOCROOT="$1"
+          WORKERS="$2"
+          if [ "$WORKERS" -gt 1 ]; then
+            export PHP_CLI_SERVER_WORKERS="$WORKERS"
+            echo "$(date -u '+%Y-%m-%dT%H:%M:%SZ') ::: Starting php -S with $WORKERS workers"
+          fi
           while true; do
             php -S localhost:8000 -t "$DOCROOT"
             STATUS=$?
@@ -1419,7 +1605,7 @@ jobs:
             sleep 1
           done
           EOF
-          nohup bash "${{ runner.temp }}/php-webserver-supervisor.sh" "$DOCROOT" > "$WEBSERVER_LOG" 2>&1 &
+          nohup bash "${{ runner.temp }}/php-webserver-supervisor.sh" "$DOCROOT" "$BEHAT_WEBSERVER_WORKERS" > "$WEBSERVER_LOG" 2>&1 &
 
           # Wait until both servers accept connections.
           for i in $(seq 1 60); do
@@ -1559,6 +1745,7 @@ jobs:
     name: Runtime verification
     runs-on: ${{ inputs.runner || 'ubuntu-24.04' }}
     needs: [preflight, run]
+    if: ${{ needs.preflight.outputs.code-changes == 'true' }}
     env:
       GENERIC_USERNAME_1: ${{ secrets.GENERIC_USERNAME_1 }}
       GENERIC_PASSWORD_1: ${{ secrets.GENERIC_PASSWORD_1 }}
