@@ -2,7 +2,7 @@
 
 This is a fork of [moodle-an-hochschulen/moodle-workflows](https://github.com/moodle-an-hochschulen/moodle-workflows).
 The workflows, their copyright and their documentation (README.md) are Moodle an Hochschulen e.V.'s;
-this fork carries ten changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
+this fork carries twelve changes to `.github/workflows/moodle-plugin-ci.yml`, kept as small as possible so
 they can be re-applied on top of upstream.
 
 ## The changes
@@ -130,7 +130,31 @@ they can be re-applied on top of upstream.
    command. Moodle 5.1 and older have no `postinstall`, so their legs print nothing and install as
    before; if core renames the command, the download comes back and the line disappears.
 
-Upstream's inputs keep their names and defaults, job names and the file name are upstream's, so callers and tools that read callers
+11. **A dropped connection is tried again.** The steps "Initialise moodle-plugin-ci", "Add plugin
+   dependencies" and "Install moodle-plugin-ci" run their downloads through `net_retry`: up to four
+   attempts, after 15, 45 and 90 seconds, and only when the output names a connection that failed (a host
+   not resolved, `ENETUNREACH`, `ETIMEDOUT`, a 502 of GitHub). Any other failure is returned at once. The
+   install's half-made `moodle`, `moodledata` and database are removed between attempts;
+   `moodle-plugin-ci` writes `ci/.env` only at the end, so the dependencies stay known to the next one.
+   Until this change the dependency probe threw git's message away and called every failure "not publicly
+   readable": in the last week of December 2026 six jobs failed with that text over five repositories
+   that are all public. Now a network that stays down says so (exit 75). The functions are
+   `bin/lib/net-retry.sh`'s in `uaiblaine/moodle-dev`, copied verbatim, where `mdl selfcheck netretry`
+   tests them. setup-php's own downloads are an action's and are not covered.
+
+12. **Documents run the checks too.** Upstream's `skip-non-code-changes` (2026-12-31) is off here by
+   default, and on there. Its default list calls `/*.md`, `/docs/**` and the pictures of `/pix` no code,
+   but 82 test files of the fleet read `README.md` (the Marketplace readiness test wants every table and
+   capability named in it) and others read `CLAUDE.md`, `docs/` and `pix/`; the leftover checker reads all of them. A
+   caller turns it on with `skip-non-code-changes: true`, or a repository with the variable
+   `MOODLE_PLUGIN_CI_SKIP_NON_CODE_CHANGES`. A manual run (`workflow_dispatch`) never skips, here or upstream.
+
+Upstream's "Pull request checks" job runs on the `runner` input like the others, with its action pinned.
+`moodle-housekeeper.yml`, `moodle-janitor.yml` and `templates/` come from upstream unchanged and nothing
+of the fleet calls them: they name their actions at `@main`, so pin them before a first use
+(`uaiblaine/moodle-dev`'s `docs/moodle-housekeeping-evaluation-2027-01-01.md`).
+
+Upstream's inputs keep their names, and their defaults but for change 12; job names and the file name are upstream's, so callers and tools that read callers
 (`uses: .../moodle-plugin-ci.yml`) work unchanged.
 
 ## Using it
