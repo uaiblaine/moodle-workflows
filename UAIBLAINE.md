@@ -73,7 +73,7 @@ they can be re-applied on top of upstream.
    is compared, which also catches an orphan output. The task rebuilds every component in the tree:
    the other components' `js/esm/build` directories are archived first and put back afterwards, and
    the plugin's copy is restored, so later steps read what was installed. A plugin with
-   `js/esm/bundle.json` gets its bundle rebuilt after the task (it deletes it) by moodle-dev's
+   `js/esm/bundle.json` gets its bundles (`others` names more than one) rebuilt after the task (it deletes them) by moodle-dev's
    `ci/esm-bundle.mjs`, copied verbatim into the step. A plugin without `js/esm/src` skips silently;
    a core without `.grunt/tasks/esm.js` (5.2 and older) prints that it skips and passes. The function
    mirrors `esm_tree_check` in moodle-dev's `bin/mdl-ci`, which `mdl ci` runs inside its grunt step.
