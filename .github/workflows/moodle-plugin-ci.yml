@@ -1092,13 +1092,19 @@ jobs:
           //
           //     {"entry": "src/Block.tsx", "outfile": "build/bundle.js"}
           //
+          // A plugin whose pages load different parts of its tree names more, each a module of its own
+          // with its own copy of what it shares with the others:
+          //
+          //     {"entry": "src/Hub.tsx", "outfile": "build/bundle.js",
+          //      "others": [{"entry": "src/plans/PlansHub.tsx", "outfile": "build/plans/bundle.js"}]}
+          //
           // This script runs esbuild with `bundle: true` over that entry with the same options core
           // uses (format esm, react and @moodle/lms/* external, automatic JSX, minified, linked
           // source map, production define) minus the plugin that keeps relative imports external —
-          // which is exactly the option a bundle exists to drop. Beside the output it writes
+          // which is exactly the option a bundle exists to drop. Beside the first output it writes
           // `<outfile>.manifest.json`: the SHA-1 of every source under js/esm/src, so a PHPUnit test
           // in the plugin can tell a stale bundle from a fresh one, which core's grunt diff check
-          // cannot see. The per-file outputs stay where core's task puts them.
+          // cannot see. There is one manifest, whatever the number of bundles; it repeats `others`. The per-file outputs stay where core's task puts them.
           //
           // Moodle 5.3's `grunt esm` (the task 5.2 called `react`) deletes js/esm/build before it
           // rebuilds, so the bundle is built AFTER core's task, by both callers. It writes a .dev.js
@@ -1139,35 +1145,43 @@ jobs:
               process.exit(2);
           }
           const marker = JSON.parse(fs.readFileSync(markerpath, 'utf8'));
-          for (const key of ['entry', 'outfile']) {
-              if (typeof marker[key] !== 'string' || marker[key] === '') {
-                  console.error(`esm-bundle: bundle.json must name "${key}" (a path relative to js/esm)`);
-                  process.exit(2);
-              }
-          }
-          if (path.basename(marker.outfile).startsWith('bundle.') === false) {
-              // Not a hard rule, but the plugin's own freshness test names the file; say so early.
-              console.warn(`esm-bundle: outfile ${marker.outfile} is not named bundle.*; the plugin's tests may expect that`);
-          }
-
-          const entry = path.join(esm, marker.entry);
-          const outfile = path.join(outroot ? path.resolve(outroot) : esm, marker.outfile);
-          const manifestfile = outfile.replace(/\.js$/, '') + '.manifest.json';
-          if (!fs.existsSync(entry)) {
-              console.error(`esm-bundle: entry ${entry} does not exist`);
+          if (marker.others !== undefined && !Array.isArray(marker.others)) {
+              console.error('esm-bundle: "others" in bundle.json must be a list of {entry, outfile}');
               process.exit(2);
           }
-
-          // A source named like the output would be overwritten by core's per-file task on the next
-          // grunt, silently, because that task maps a source to its output by name alone.
           const srcdir = path.join(esm, 'src');
-          const outname = path.basename(marker.outfile).replace(/\.js$/, '');
-          for (const ext of ['.ts', '.tsx']) {
-              if (fs.existsSync(path.join(srcdir, outname + ext))) {
-                  console.error(`esm-bundle: js/esm/src/${outname}${ext} would be overwritten by core's per-file build; rename one of them`);
+          const bundles = [marker, ...(marker.others ?? [])].map((named) => {
+              for (const key of ['entry', 'outfile']) {
+                  if (typeof named?.[key] !== 'string' || named[key] === '') {
+                      console.error(`esm-bundle: bundle.json must name "${key}" (a path relative to js/esm)`);
+                      process.exit(2);
+                  }
+              }
+              if (path.basename(named.outfile).startsWith('bundle.') === false) {
+                  // Not a hard rule, but the plugin's own freshness test names the file; say so early.
+                  console.warn(`esm-bundle: outfile ${named.outfile} is not named bundle.*; the plugin's tests may expect that`);
+              }
+              const entry = path.join(esm, named.entry);
+              if (!fs.existsSync(entry)) {
+                  console.error(`esm-bundle: entry ${entry} does not exist`);
                   process.exit(2);
               }
+              // A source that core's per-file task maps to this output would overwrite it on the next
+              // grunt, silently: src/<path>.ts(x) becomes build/<path>.js.
+              const outname = path.posix.normalize(named.outfile).replace(/^build\//, '').replace(/\.js$/, '');
+              for (const ext of ['.ts', '.tsx']) {
+                  if (fs.existsSync(path.join(srcdir, outname + ext))) {
+                      console.error(`esm-bundle: js/esm/src/${outname}${ext} would be overwritten by core's per-file build; rename one of them`);
+                      process.exit(2);
+                  }
+              }
+              return {entry, outfile: path.join(outroot ? path.resolve(outroot) : esm, named.outfile)};
+          });
+          if (new Set(bundles.map(({outfile}) => outfile)).size !== bundles.length) {
+              console.error('esm-bundle: two bundles of bundle.json have the same outfile');
+              process.exit(2);
           }
+          const manifestfile = bundles[0].outfile.replace(/\.js$/, '') + '.manifest.json';
 
           const require = createRequire(path.join(process.cwd(), 'package.json'));
           let esbuild;
@@ -1178,19 +1192,21 @@ jobs:
               process.exit(2);
           }
 
-          fs.mkdirSync(path.dirname(outfile), {recursive: true});
-          await esbuild.build({
-              entryPoints: [entry],
-              outfile,
-              bundle: true,
-              format: 'esm',
-              external: ['react', 'react/*', 'react-dom', 'react-dom/*', '@moodlehq/design-system', '@moodlehq/design-system/*', '@moodle/lms', '@moodle/lms/*'],
-              jsx: 'automatic',
-              minify: true,
-              sourcemap: 'linked',
-              define: {'process.env.NODE_ENV': '"production"'},
-              logLevel: 'error',
-          });
+          for (const {entry, outfile} of bundles) {
+              fs.mkdirSync(path.dirname(outfile), {recursive: true});
+              await esbuild.build({
+                  entryPoints: [entry],
+                  outfile,
+                  bundle: true,
+                  format: 'esm',
+                  external: ['react', 'react/*', 'react-dom', 'react-dom/*', '@moodlehq/design-system', '@moodlehq/design-system/*', '@moodle/lms', '@moodle/lms/*'],
+                  jsx: 'automatic',
+                  minify: true,
+                  sourcemap: 'linked',
+                  define: {'process.env.NODE_ENV': '"production"'},
+                  logLevel: 'error',
+              });
+          }
 
           // The manifest: every source under js/esm/src, sorted, with its SHA-1.
           const sources = {};
@@ -1206,9 +1222,11 @@ jobs:
               }
           };
           walk(srcdir);
-          const manifest = {entry: marker.entry, outfile: marker.outfile, sources};
+          const manifest = {entry: marker.entry, outfile: marker.outfile, ...(marker.others ? {others: marker.others} : {}), sources};
           fs.writeFileSync(manifestfile, JSON.stringify(manifest, null, 4) + '\n');
-          console.log(`esm-bundle: ${path.relative(process.cwd(), outfile)} (${Object.keys(sources).length} sources in the manifest)`);
+          for (const {outfile} of bundles) {
+              console.log(`esm-bundle: ${path.relative(process.cwd(), outfile)} (${Object.keys(sources).length} sources in the manifest)`);
+          }
           ESMBUNDLE
           cd "$MOODLE_DIR"
           esm_tree_check "$COMMITTED" "$PLUGIN_DIR" "$BUNDLER"
